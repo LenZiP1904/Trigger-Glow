@@ -1,0 +1,12 @@
+{
+  "geode": "6.1.0",
+  "gd": {
+    "win": "2.2091",
+    "android": "2.2091"
+  },
+  "id": "lenzip.trigger-glow",
+  "name": "Trigger Glow",
+  "version": "v0.1.12",
+  "developer": "LenZiP",
+  "description": "Colour-code spawned triggers in editor playtest."
+}
