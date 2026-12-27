@@ -38,6 +38,8 @@ constexpr auto ShiftButton = "group-shifter-shift";
 constexpr auto GlowControlsID = "lenzip.trigger-glow/controls";
 constexpr auto TintColorKey = "lenzip.trigger-glow/original-color";
 constexpr int TintActionTag = 0x54474c57;
+constexpr auto GlowOverlayRoot = "lenzip.trigger-glow/overlays";
+constexpr unsigned MaxGlowOverlays = 256;
 
 std::vector<int> groupsFor(GameObject* object) {
     std::vector<int> groups;
@@ -179,34 +181,70 @@ void copyTransform(CCNode* source, CCNode* copy, CCNode* layer) {
     copy->setAdditionalTransform(CCAffineTransformMake(x.x, x.y, y.x, y.y, origin.x, origin.y));
 }
 
-void tintSprite(CCSprite* source, CCNode* overlay, CCNode* layer, ccColor3B color) {
-    if (!source || !source->isVisible() || !source->getTexture()) return;
-    auto copy = CCSprite::createWithSpriteFrame(source->displayFrame());
-    if (!copy) return;
+void tintSprite(CCSprite* source, CCNode* overlay, CCNode* layer, ccColor3B color, int tag) {
+    auto copy = typeinfo_cast<CCSprite*>(overlay->getChildByTag(tag));
+    if (!source || !source->isVisible() || !source->getTexture()) {
+        if (copy) copy->setVisible(false);
+        return;
+    }
+    auto frame = source->displayFrame();
+    if (!frame) return;
+    if (!copy) {
+        copy = CCSprite::createWithSpriteFrame(frame);
+        if (!copy) return;
+        overlay->addChild(copy, 0, tag);
+    } else copy->setDisplayFrame(frame);
+    copy->stopAllActions();
+    copy->setVisible(true);
+    copy->setOpacity(255);
     copy->setColor(color);
     copy->setFlipX(source->isFlipX());
     copy->setFlipY(source->isFlipY());
     copyTransform(source, copy, layer);
-    overlay->addChild(copy);
     copy->runAction(CCFadeOut::create(.1f));
 }
 
 void tintTrigger(GJBaseGameLayer* game, GameObject* object, ccColor3B color) {
-    if (!game->m_objectLayer) return;
+    if (!game || !object || !game->m_objectLayer) return;
     auto layer = game->m_objectLayer;
-    auto overlay = CCNode::create();
-    layer->addChild(overlay, 1000);
-    tintSprite(object, overlay, layer, color);
-    tintSprite(object->m_colorSprite, overlay, layer, color);
+    auto root = layer->getChildByID(GlowOverlayRoot);
+    if (!root) {
+        root = CCNode::create();
+        root->setID(GlowOverlayRoot);
+        layer->addChild(root, 1000);
+    }
+    // The key is only an opaque identity while the overlay exists; no object
+    // pointer is retained or dereferenced by its expiry action.
+    auto key = fmt::format("trigger-{}", fmt::ptr(object));
+    auto overlay = root->getChildByID(key);
+    if (!overlay) {
+        if (root->getChildrenCount() >= MaxGlowOverlays) return;
+        overlay = CCNode::create();
+        overlay->setID(key);
+        root->addChild(overlay);
+    }
+    overlay->stopAllActions();
+    tintSprite(object, overlay, layer, color, 1);
+    tintSprite(object->m_colorSprite, overlay, layer, color, 2);
+    auto copiedLabel = typeinfo_cast<CCLabelBMFont*>(overlay->getChildByTag(3));
+    if (copiedLabel) copiedLabel->setVisible(false);
     if (auto effect = typeinfo_cast<EffectGameObject*>(object); effect && effect->m_objectLabel) {
         auto label = effect->m_objectLabel;
         flashTint(label, color);
         if (label->isVisible() && label->getFntFile()) {
-            auto copy = CCLabelBMFont::create(label->getString(), label->getFntFile());
-            copy->setColor(color);
-            copyTransform(label, copy, layer);
-            overlay->addChild(copy);
-            copy->runAction(CCFadeOut::create(.1f));
+            auto copy = copiedLabel;
+            if (!copy) {
+                copy = CCLabelBMFont::create(label->getString(), label->getFntFile());
+                if (copy) overlay->addChild(copy, 0, 3);
+            } else copy->setString(label->getString());
+            if (copy) {
+                copy->stopAllActions();
+                copy->setVisible(true);
+                copy->setOpacity(255);
+                copy->setColor(color);
+                copyTransform(label, copy, layer);
+                copy->runAction(CCFadeOut::create(.1f));
+            }
         }
     }
     overlay->runAction(CCSequence::create(CCDelayTime::create(.1f), CCRemoveSelf::create(), nullptr));
@@ -408,6 +446,7 @@ class $modify(GlowSpawnLayer, GJBaseGameLayer) {
 
 namespace {
 void flashSpawnedTrigger(GameObject* object, GJBaseGameLayer* layer) {
+    if (!object || !layer) return;
     auto group = spawnContext.group;
     if (!group || spawnContext.layer != layer || !typeinfo_cast<LevelEditorLayer*>(layer) ||
         !layer->m_level || !object->getParent()) return;
@@ -416,8 +455,6 @@ void flashSpawnedTrigger(GameObject* object, GJBaseGameLayer* layer) {
     auto key = objectKey(layer->m_level, object);
     if (Mod::get()->getSavedValue<bool>(key + "/enabled", false)) {
         auto color = groupColor(key, group);
-        log::info("Tinted trigger {} from group {} with RGB {}, {}, {}",
-            object->m_objectID, group, color.r, color.g, color.b);
         tintTrigger(layer, object, color);
         triggerTinted = true;
     }
@@ -450,6 +487,7 @@ class $modify(GlowEditorPlayback, LevelEditorLayer) {
     }
 
     void onStopPlaytest() {
+        if (m_objectLayer) m_objectLayer->removeChildByID(GlowOverlayRoot);
         LevelEditorLayer::onStopPlaytest();
         m_fields->delayedGroups.clear();
     }
