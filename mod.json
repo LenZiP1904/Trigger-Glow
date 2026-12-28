@@ -6,7 +6,7 @@
   },
   "id": "lenzip.trigger-glow",
   "name": "Trigger Glow",
-  "version": "v0.1.13",
+  "version": "v0.1.14",
   "developer": "LenZiP",
   "description": "Colour-code spawned triggers in editor playtest."
 }
